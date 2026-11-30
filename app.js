@@ -236,11 +236,44 @@
 
   // ---------- filters ----------
   const selects = {
-    fRsm: "RSM", fKota: "Kota", fKec: "Kecamatan", fKel: "Kelurahan", fSeg: "Segmen", fStatus: "_status",
+    fRsm: "RSM", fKota: "Kota", fKel: "Kelurahan", fSeg: "Segmen", fStatus: "_status",
   };
   fillSelect($("fRsm"), uniq(outlets, "RSM"));
   fillSelect($("fSeg"), countBy(outlets, (o) => o.Segmen).map(([k]) => k));
   fillSelect($("fStatus"), countBy(outlets, (o) => o._status).map(([k]) => k));
+
+  // Kecamatan bisa dipilih lebih dari satu: daftar centang dengan pencarian.
+  const kecSel = new Set();
+  let kecOptions = [];
+  function renderKecLabel() {
+    const list = [...kecSel];
+    $("fKecLabel").textContent = !list.length ? "Semua"
+      : list.length <= 2 ? list.join(", ") : `${list.slice(0, 2).join(", ")} +${list.length - 2}`;
+  }
+  function renderKecList() {
+    const q = $("fKecSearch").value.trim().toLowerCase();
+    $("fKecList").innerHTML = kecOptions.filter(([k]) => !q || k.toLowerCase().includes(q))
+      .map(([k, c]) => `<label class="multi-opt"><input type="checkbox" value="${esc(k)}" ${kecSel.has(k) ? "checked" : ""}>
+        <span>${esc(k)}</span><small>${fmt.format(c)}</small></label>`).join("")
+      || '<p class="multi-empty">Tidak ada kecamatan yang cocok.</p>';
+  }
+  function setKecPanel(open) {
+    $("fKecPanel").hidden = !open;
+    $("fKecBtn").setAttribute("aria-expanded", String(open));
+    if (open && !matchMedia("(pointer: coarse)").matches) $("fKecSearch").focus();
+  }
+  $("fKecBtn").addEventListener("click", () => setKecPanel($("fKecPanel").hidden));
+  $("fKecSearch").addEventListener("input", renderKecList);
+  $("fKecList").addEventListener("change", (e) => {
+    if (!e.target.matches("input[type=checkbox]")) return;
+    if (e.target.checked) kecSel.add(e.target.value); else kecSel.delete(e.target.value);
+    renderKecLabel(); cascade(); apply();
+  });
+  $("fKecClear").addEventListener("click", () => {
+    kecSel.clear(); $("fKecSearch").value = "";
+    renderKecList(); renderKecLabel(); cascade(); apply();
+  });
+  document.addEventListener("click", (e) => { if (!e.target.closest("#fKec")) setKecPanel(false); });
 
   function cascade() {
     const rsm = $("fRsm").value;
@@ -248,9 +281,11 @@
     fillSelect($("fKota"), uniq(byRsm, "Kota"), true);
     const kota = $("fKota").value;
     const byKota = kota ? byRsm.filter((o) => o.Kota === kota) : byRsm;
-    fillSelect($("fKec"), uniq(byKota, "Kecamatan"), true);
-    const kec = $("fKec").value;
-    fillSelect($("fKel"), uniq(kec ? byKota.filter((o) => o.Kecamatan === kec) : byKota, "Kelurahan"), true);
+    kecOptions = countBy(byKota, (o) => o.Kecamatan).sort((a, b) => a[0].localeCompare(b[0], "id"));
+    const avail = new Set(kecOptions.map(([k]) => k));
+    [...kecSel].forEach((k) => { if (!avail.has(k)) kecSel.delete(k); });
+    renderKecList(); renderKecLabel();
+    fillSelect($("fKel"), uniq(kecSel.size ? byKota.filter((o) => kecSel.has(o.Kecamatan)) : byKota, "Kelurahan"), true);
   }
   cascade();
 
@@ -268,7 +303,7 @@
   makeChips($("fHas"), Object.keys(HAS), state.has);
 
   Object.keys(selects).concat("fVisit", "fReason", "fRadius").forEach((id) => $(id).addEventListener("change", () => {
-    if (id === "fRsm" || id === "fKota" || id === "fKec") cascade();
+    if (id === "fRsm" || id === "fKota") cascade();
     apply();
   }));
   let t;
@@ -279,6 +314,7 @@
     $("fReason").value = "";
     $("fRadius").value = "";
     Object.keys(selects).forEach((id) => { $(id).value = ""; });
+    kecSel.clear(); $("fKecSearch").value = "";
     state.has.clear();
     document.querySelectorAll(".chip.on").forEach((c) => c.classList.remove("on"));
     cascade(); apply();
@@ -297,6 +333,7 @@
     const sel = Object.entries(selects).map(([id, key]) => [key, $(id).value]).filter(([, v]) => v);
     filtered = outlets.filter((o) => {
       if (q && !o._search.includes(q)) return false;
+      if (kecSel.size && !kecSel.has(o.Kecamatan)) return false;
       if (visit) {
         const k = statusKey(o);
         if (visit === "belum" ? k !== "todo" : visit === "sudah" ? k === "todo" : k !== visit) return false;
@@ -321,7 +358,7 @@
     if (activeTab === "monitor" && dirty.monitor) renderMonitoring();
   }
   function renderFilterBadge() {
-    const n = Object.keys(selects).filter((id) => $(id).value).length + state.has.size +
+    const n = Object.keys(selects).filter((id) => $(id).value).length + state.has.size + (kecSel.size ? 1 : 0) +
       ["fSearch", "fVisit", "fReason", "fRadius"].filter((id) => $(id).value).length;
     $("btnFilters").textContent = n ? `Filter (${n})` : "Filter";
     $("filterCount").textContent = `Lihat ${fmt.format(filtered.length)} outlet`;
